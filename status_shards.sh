@@ -4,8 +4,9 @@ cd "$(dirname "$0")"
 
 HUNT_MODE="${HUNT_MODE:-hybrid}"
 if [[ "$(uname -s)" == "Darwin" ]]; then
-  WPS="${WORKERS_PER_SHARD:-2}"
-  EXPECT=$((WPS * 4))
+  HUNT_MODE="${HUNT_MODE:-random}"
+  WPS=1
+  EXPECT="${RAND_WORKERS:-8}"
 elif [[ "$HUNT_MODE" == "hybrid" ]]; then
   WPS=1
   EXPECT=16
@@ -16,7 +17,7 @@ fi
 
 echo "TIME: $(date '+%Y-%m-%d %H:%M %Z')"
 echo "DISK: $(df -h . | awk 'NR==2 {print $4}') free"
-echo "SHARD_PROCS: $(ps -C python,python3 -o args= 2>/dev/null | grep -F -- 'seed_shard.py --shard ' | grep -cF -- '--unique-words' || true)"
+echo "SHARD_PROCS: $(ps -eo args= 2>/dev/null | awk '/python/ && /seed_shard\.py --shard / && /--unique-words/ {c++} END {print c+0}')"
 echo "EXPECT_SHARD_PROCS: $EXPECT  (mode=$HUNT_MODE)"
 echo "CAFFEINATE: $(pgrep -x caffeinate 2>/dev/null | tr '\n' ' ' || echo none)"
 

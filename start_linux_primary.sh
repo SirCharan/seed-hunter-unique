@@ -34,9 +34,9 @@ fi
 BACKEND="${BACKEND:-rpc}"
 CHECK_MODE="${CHECK_MODE:-both}"
 CHAINS="${CHAINS:-ethereum}"
-BATCH_SIZE="${BATCH_SIZE:-40}"
+BATCH_SIZE="${BATCH_SIZE:-250}"
 MAX_CONCURRENT="${MAX_CONCURRENT:-16}"
-RPC_RPS="${RPC_RPS:-40}"
+RPC_RPS="${RPC_RPS:-30}"
 RESULTS="${RESULTS:-found_wallets_capital.jsonl}"
 ACTIVITY="${ACTIVITY:-found_wallets_activity.jsonl}"
 SAVE_ACTIVITY="${SAVE_ACTIVITY:-1}"
@@ -75,6 +75,13 @@ HUNT_MODE="${HUNT_MODE:-hybrid}"
 if [[ "$HUNT_MODE" == "hybrid" ]]; then
   SHARDS=(univ_0 univ_1 univ_2 univ_3 univ_4 univ_5 univ_6 univ_7 rand_0 rand_1 rand_2 rand_3 rand_4 rand_5 rand_6 rand_7)
   WORKERS_PER_SHARD=1
+elif [[ "$HUNT_MODE" == "random" ]]; then
+  RW="${RAND_WORKERS:-8}"
+  SHARDS=()
+  for i in $(seq 0 $((RW - 1))); do
+    SHARDS+=("rand_${i}")
+  done
+  WORKERS_PER_SHARD=1
 else
   SHARDS=(low_fwd low_rev high_fwd high_rev)
 fi
@@ -89,12 +96,12 @@ for SHARD in "${SHARDS[@]}"; do
       : > "$LOG"
     fi
     if [[ "$UNIQUE_WORDS" == "1" ]]; then
-      if ps -C python,python3 -o args= 2>/dev/null | grep -F "seed_shard.py --shard ${SHARD} --workers ${NW} --worker-id ${W} " | grep -qF -- "--unique-words"; then
+      if ps -eo args= 2>/dev/null | grep -F "seed_shard.py --shard ${SHARD} --workers ${NW} --worker-id ${W} " | grep -qF -- "--unique-words"; then
         echo "already running ${SHARD} w${W}"
         skipped=$((skipped + 1))
         continue
       fi
-    elif ps -C python,python3 -o args= 2>/dev/null | grep -qF "seed_shard.py --shard ${SHARD} --workers ${NW} --worker-id ${W} "; then
+    elif ps -eo args= 2>/dev/null | grep -qF "seed_shard.py --shard ${SHARD} --workers ${NW} --worker-id ${W} "; then
       echo "already running ${SHARD} w${W}"
       skipped=$((skipped + 1))
       continue
@@ -171,7 +178,7 @@ echo "etherscan_keys=$NKEYS  enrich=$ENRICH  save_activity=$SAVE_ACTIVITY  uniqu
 echo "capital:  $RESULTS"
 echo "activity: $ACTIVITY  (nonce>0, may be empty balance)"
 echo "started=$started  already_running=$skipped"
-echo "running: $(ps -C python,python3 -o args= 2>/dev/null | grep -cF -- 'seed_shard.py --shard' || true)"
+echo "running: $(ps -eo args= 2>/dev/null | grep -F -- 'seed_shard.py --shard ' | grep -vc grep || true)"
 echo ""
 echo "Monitor:  tail -f shard_low_fwd_w0.log"
 echo "Status:   ./status_shards.sh"

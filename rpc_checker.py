@@ -28,14 +28,12 @@ except ImportError:
 # Public RPCs (rotate on failure). Override with env RPC_URLS_<CHAIN> or --rpc.
 DEFAULT_RPCS: Dict[str, List[str]] = {
     "ethereum": [
-        "https://eth.rpc.blxrbdn.com",
         "https://virginia.rpc.blxrbdn.com",
+        "https://eth.rpc.blxrbdn.com",
         "https://singapore.rpc.blxrbdn.com",
         "https://uk.rpc.blxrbdn.com",
         "https://ethereum-rpc.publicnode.com",
-        "https://ethereum.publicnode.com",
         "https://eth-rpc-proxy.charandeepkapoor3.workers.dev",
-        "https://rpc.mevblocker.io",
     ],
     "polygon": [
         "https://polygon-bor.publicnode.com",
@@ -150,7 +148,7 @@ class RpcChainClient:
         urls: Sequence[str],
         *,
         max_rps: float = 25.0,
-        request_timeout: float = 10.0,
+        request_timeout: float = 4.0,
     ):
         self.chain = chain
         self.chain_id = CHAIN_IDS.get(chain, 0)
@@ -274,8 +272,8 @@ class RpcChainClient:
                     }
                 )
 
-        # Chunk large batches (many public RPCs cap ~50–100 items)
-        chunk_size = 80
+        # Chunk large batches (blxrbdn/publicnode handle 500 items cleanly in ~15-25ms)
+        chunk_size = 500
         results_by_id: Dict[int, dict] = {}
         for off in range(0, len(payload), chunk_size):
             chunk = payload[off : off + chunk_size]
