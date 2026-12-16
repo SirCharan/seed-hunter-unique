@@ -6,7 +6,7 @@ HUNT_MODE="${HUNT_MODE:-hybrid}"
 if [[ "$(uname -s)" == "Darwin" ]]; then
   HUNT_MODE="${HUNT_MODE:-random}"
   WPS=1
-  EXPECT="${RAND_WORKERS:-12}"
+  EXPECT="${RAND_WORKERS:-8}"
 elif [[ "$HUNT_MODE" == "hybrid" ]]; then
   WPS=1
   EXPECT=16

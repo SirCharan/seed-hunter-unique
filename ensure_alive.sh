@@ -33,7 +33,7 @@ STALE_SEC="${STALE_LOG_SEC:-900}"
 
 if [[ "$IS_MAC" -eq 1 ]]; then
   HUNT_MODE="${HUNT_MODE:-random}"
-  RAND_WORKERS="${RAND_WORKERS:-12}"
+  RAND_WORKERS="${RAND_WORKERS:-8}"
 else
   HUNT_MODE="${HUNT_MODE:-hybrid}"
   RAND_WORKERS="${RAND_WORKERS:-8}"

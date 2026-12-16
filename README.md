@@ -10,16 +10,16 @@
 - **Pipelined batches:** Batch `N+1` derivation overlaps asynchronously with Batch `N` JSON-RPC (`batch=250` addresses = 500 RPC calls per request on fast `blxrbdn` + `publicnode` endpoints).
 - **Worker modes (`HUNT_MODE`):**
   - **`hybrid` (Linux VM default, 16 workers):** `univ_0`–`univ_7` (8 equally spaced sequential `1/8` slices covering the entire `2^128` universe, starting past repeated-word prefixes) + `rand_0`–`rand_7` (8 uniformly random unique-word workers).
-  - **`random` (MacBook Air M2 default, `RAND_WORKERS=12`):** `rand_0`–`rand_11` drawing cryptographically random (`secrets.randbelow`) checksum-valid unique-word mnemonics. Never overlaps with the Linux VM.
+  - **`random` (MacBook Air M2 default, `RAND_WORKERS=8`):** `rand_0`–`rand_7` drawing cryptographically random (`secrets.randbelow`) checksum-valid unique-word mnemonics. Never overlaps with the Linux VM.
   - **`shards` (legacy 4-shard mode):** `low_fwd`, `low_rev`, `high_fwd`, `high_rev`.
 - **Auto-push to GitHub (`SirCharan/seed-hunter-unique`):**
   - Any **capital hit** (`balance > 0`) or **activity hit** (`nonce > 0`) is written locally under `flock` and automatically committed + pushed in the background by `git_push_capital.py` without blocking workers.
 
 ---
 
-## MacBook Air M2 — Install & Run 24/7 (Dedicated)
+## MacBook Air M2 (8 GB RAM) — Install & Run 24/7
 
-For a dedicated, plugged-in M2 MacBook Air (8 CPU cores: 4P + 4E, fanless), **`12` random workers (`RAND_WORKERS=12`)** is the sweet spot (keeps all 8 cores + async RPC pipelines saturated under ~1 GB RAM). You can also push to `RAND_WORKERS=16` or drop to `8` if running hot.
+For a dedicated, plugged-in M2 MacBook Air (**8 CPU cores: 4P + 4E, 8 GB RAM, fanless**), **`8` random workers (`RAND_WORKERS=8`)** is the safe default (~600 MB RAM total, 1 worker per core, leaves ample memory headroom for macOS + networking). You can scale up (`RAND_WORKERS=12`) or down (`RAND_WORKERS=6`) anytime.
 
 ### Fresh install (copy-paste into Mac Terminal)
 
@@ -32,11 +32,7 @@ git clone https://github.com/SirCharan/seed-hunter-unique.git ~/seed-hunter-uniq
 ### Update an existing Mac clone
 
 ```bash
-cd ~/seed-hunter-unique
-git pull origin main
-.venv/bin/pip install -r requirements.txt
-./install_mac_launchagent.sh
-FORCE_RESTART=1 ./start_mac_primary.sh
+cd ~/seed-hunter-unique && git pull origin main && .venv/bin/pip install -r requirements.txt && chmod +x *.sh git_push_capital.py && ./install_mac_launchagent.sh && FORCE_RESTART=1 ./start_mac_primary.sh
 ```
 
 ---
@@ -117,7 +113,7 @@ Run all commands from inside the repo directory (`cd ~/seed-hunter-unique`):
    - Re-run `sudo ./mac_always_on.sh`, keep AC power attached, and either leave the lid slightly open or plug in an HDMI/USB-C dummy display adapter.
 
 6. **MacBook Air runs too hot / throttles**
-   - Drop from 12 workers to 8 or 6:
+   - Drop from 8 workers to 6 or 4:
      ```bash
      RAND_WORKERS=6 FORCE_RESTART=1 ./start_mac_primary.sh
      ```

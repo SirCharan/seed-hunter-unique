@@ -42,7 +42,7 @@ cat > "$PLIST" <<PLIST
     <key>HUNT_MODE</key>
     <string>${HUNT_MODE:-random}</string>
     <key>RAND_WORKERS</key>
-    <string>${RAND_WORKERS:-12}</string>
+    <string>${RAND_WORKERS:-8}</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>

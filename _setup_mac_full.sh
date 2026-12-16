@@ -1,5 +1,5 @@
 #!/bin/bash
-# One-shot Mac setup for seed-hunter-unique (12 parallel random unique-word checkers).
+# One-shot Mac setup for seed-hunter-unique (8 parallel random unique-word checkers for 8 GB M2 Air).
 set -euo pipefail
 
 MAC_DIR="${SEED_HUNTER_MAC_DIR:-${HOME}/seed-hunter-unique}"
