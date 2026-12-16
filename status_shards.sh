@@ -6,7 +6,7 @@ HUNT_MODE="${HUNT_MODE:-hybrid}"
 if [[ "$(uname -s)" == "Darwin" ]]; then
   HUNT_MODE="${HUNT_MODE:-random}"
   WPS=1
-  EXPECT="${RAND_WORKERS:-8}"
+  EXPECT="${RAND_WORKERS:-12}"
 elif [[ "$HUNT_MODE" == "hybrid" ]]; then
   WPS=1
   EXPECT=16
@@ -58,7 +58,7 @@ from seed_hunter_async import entropy_index_to_phrase
 
 ALL_SHARDS = (
     [f"univ_{i}" for i in range(8)]
-    + [f"rand_{i}" for i in range(8)]
+    + [f"rand_{i}" for i in range(16)]
     + ["low_fwd", "low_rev", "high_fwd", "high_rev"]
 )
 

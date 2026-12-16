@@ -1,86 +1,129 @@
 # seed-hunter-unique
 
-**Unique-words only** BIP39 seed hunt (Mac / Adaptive).
+**Unique-words-only** BIP39 seed hunter (`--unique-words` enabled everywhere by default). Any 12-word mnemonic with repeated BIP39 words is rejected before key derivation or RPC.
 
-This repo is the Mac-oriented **unique-words** stack: phrases with any repeated BIP39 word are skipped for RPC (progress still advances). Default everywhere is `UNIQUE_WORDS=1` / `--unique-words` (`True`).
+---
 
-## Sister repo — do not merge blindly
+## Architecture & Performance
 
-| Repo | Role |
-|------|------|
-| **SirCharan/seed-hunter-unique** (this) | Unique-words only — Mac primary |
-| **SirCharan/seed-hunter** | **All-words** checks — separate agent / Linux |
+- **Crypto hot path:** OpenSSL C `hashlib.pbkdf2_hmac` + `hmac.digest` + `coincurve` (`libsecp256k1`) + `Crypto.Hash.keccak` (`~1.19 ms/addr`, ~11× faster than pure-Python `eth_account`).
+- **Pipelined batches:** Batch `N+1` derivation overlaps asynchronously with Batch `N` JSON-RPC (`batch=250` addresses = 500 RPC calls per request on fast `blxrbdn` + `publicnode` endpoints).
+- **Worker modes (`HUNT_MODE`):**
+  - **`hybrid` (Linux VM default, 16 workers):** `univ_0`–`univ_7` (8 equally spaced sequential `1/8` slices covering the entire `2^128` universe, starting past repeated-word prefixes) + `rand_0`–`rand_7` (8 uniformly random unique-word workers).
+  - **`random` (MacBook Air M2 default, `RAND_WORKERS=12`):** `rand_0`–`rand_11` drawing cryptographically random (`secrets.randbelow`) checksum-valid unique-word mnemonics. Never overlaps with the Linux VM.
+  - **`shards` (legacy 4-shard mode):** `low_fwd`, `low_rev`, `high_fwd`, `high_rev`.
+- **Auto-push to GitHub (`SirCharan/seed-hunter-unique`):**
+  - Any **capital hit** (`balance > 0`) or **activity hit** (`nonce > 0`) is written locally under `flock` and automatically committed + pushed in the background by `git_push_capital.py` without blocking workers.
 
-Do **not** merge these repos blindly. Progress files, worker striping, and search semantics differ.
+---
 
-## Capital hits → this repo only
+## MacBook Air M2 — Install & Run 24/7 (Dedicated)
 
-On `balance > 0`, hunters append:
+For a dedicated, plugged-in M2 MacBook Air (8 CPU cores: 4P + 4E, fanless), **`12` random workers (`RAND_WORKERS=12`)** is the sweet spot (keeps all 8 cores + async RPC pipelines saturated under ~1 GB RAM). You can also push to `RAND_WORKERS=16` or drop to `8` if running hot.
 
-- `found_wallets_capital.jsonl`
-- `capital_seeds.jsonl`
-- `capital_hits.md`
-
-Then `git_push_capital.py` best-effort `git add` + `commit` + `push` to **`origin/main` of this repo** (`seed-hunter-unique`). It **refuses** if `origin` points at the sister all-words `seed-hunter` repo. Local files are kept if git fails.
-
-## Quick start
+### Fresh install (copy-paste into Mac Terminal)
 
 ```bash
-git clone https://github.com/SirCharan/seed-hunter-unique.git
-cd seed-hunter-unique
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+git clone https://github.com/SirCharan/seed-hunter-unique.git ~/seed-hunter-unique && cd ~/seed-hunter-unique && python3 -m venv .venv && .venv/bin/pip install -U pip && .venv/bin/pip install -r requirements.txt && chmod +x *.sh git_push_capital.py && ./install_mac_launchagent.sh && sudo ./mac_always_on.sh && ./start_mac_primary.sh
 ```
 
-### Mac (primary)
+> **Note:** Keep the charger plugged in and keep the lid open (or slightly ajar / use an HDMI dummy plug) — macOS forces sleep on lid close unless in clamshell mode with an external display/dummy plug.
+
+### Update an existing Mac clone
 
 ```bash
-./start_mac_primary.sh
-# or force restart:
+cd ~/seed-hunter-unique
+git pull origin main
+.venv/bin/pip install -r requirements.txt
+./install_mac_launchagent.sh
 FORCE_RESTART=1 ./start_mac_primary.sh
 ```
 
-- Uses `caffeinate` to reduce idle sleep
-- Default `WORKERS_PER_SHARD=2`
-- **`EXPECT_SHARD_PROCS=8`** on Mac (2 workers × 4 shards)
+---
 
-### Linux
+## Manual Commands (Start, Stop, Restart, Status, Logs)
 
-```bash
-./start_linux_primary.sh
-```
+Run all commands from inside the repo directory (`cd ~/seed-hunter-unique`):
 
-Default `WORKERS_PER_SHARD=4` (16 processes). Still `UNIQUE_WORDS=1` by default.
+| Action | Command (Mac) | Command (Linux) |
+|---|---|---|
+| **Check live status & speed** | `./status_shards.sh` | `./status_shards.sh` |
+| **Start missing workers only** | `./start_mac_primary.sh` | `./start_linux_primary.sh` |
+| **Force restart all workers** | `FORCE_RESTART=1 ./start_mac_primary.sh` | `FORCE_RESTART=1 ./start_linux_primary.sh` |
+| **Stop all workers** | `./kill_shards.sh` | `./kill_shards.sh` |
+| **Change Mac worker count** | `RAND_WORKERS=16 FORCE_RESTART=1 ./start_mac_primary.sh` | `HUNT_MODE=hybrid FORCE_RESTART=1 ./start_linux_primary.sh` |
+| **Run watchdog manually** | `./ensure_alive.sh && tail -n 10 ensure_alive.log` | `./ensure_alive.sh && tail -n 10 ensure_alive.log` |
+| **Watch live worker output** | `tail -f shard_rand_0_w0.log` | `tail -f shard_univ_0_w0.log` |
+| **View found hits** | `cat capital_seeds.jsonl activity_seeds.jsonl` | `cat capital_seeds.jsonl activity_seeds.jsonl` |
+| **Watchdog / LaunchAgent status** | `launchctl list \| grep seedhunter` | `crontab -l` |
 
-### Status / stop
+---
 
-```bash
-./status_shards.sh
-./kill_shards.sh
-```
+## Keep-Alive (Never Stops)
 
-## Unique-words filter (default ON)
+- **macOS (`install_mac_launchagent.sh`):** Installs `~/Library/LaunchAgents/com.seedhunter.unique.plist` (`RunAtLoad=true`, `StartInterval=300`), which runs `ensure_alive.sh` on login/reboot and every 5 minutes. It restarts dead workers, kills & restarts any worker whose log hasn't updated in 15 minutes (`STALE_LOG_SEC=900`), and ensures `caffeinate -dims` is running.
+  - To disable auto-restart on Mac: `./install_mac_launchagent.sh --uninstall && ./kill_shards.sh`
+- **Linux (`crontab`):**
+  ```cron
+  */5 * * * * /home/ubuntu/seed-hunter-unique/ensure_alive.sh
+  @reboot sleep 60 && /home/ubuntu/seed-hunter-unique/ensure_alive.sh
+  0 3 * * * /usr/sbin/logrotate -s /home/ubuntu/seed-hunter-unique/.logrotate.status /home/ubuntu/seed-hunter-unique/seed-hunter.logrotate
+  ```
 
-- `UNIQUE_WORDS=1` or `--unique-words` (Python default `True`): skip RPC for phrases with repeated BIP39 words
-- Disable: `UNIQUE_WORDS=0` or `--no-unique-words` (not recommended for this repo’s purpose)
+---
 
-## Defaults (Mac)
+## Troubleshooting
 
-| Env | Default | Notes |
-|-----|---------|--------|
-| `UNIQUE_WORDS` | `1` | Unique-words only |
-| `WORKERS_PER_SHARD` | `2` | Mac-safe |
-| `EXPECT_SHARD_PROCS` | `8` | 2 × 4 shards |
-| `BACKEND` | `rpc` | Preset A |
-| `ENRICH_ETHERSCAN` | `1` | Preset F when keys present |
+1. **Workers stopped or `SHARD_PROCS` is below target**
+   ```bash
+   cd ~/seed-hunter-unique
+   ./ensure_alive.sh
+   tail -n 20 ensure_alive.log
+   ./status_shards.sh
+   ```
+   If still stuck, force a clean restart:
+   ```bash
+   ./kill_shards.sh && FORCE_RESTART=1 ./start_mac_primary.sh
+   ```
 
-## Full Mac setup helper
+2. **`AGG_RPC_RATE` is `0` or logs show HTTP 429 / connection errors**
+   - Public RPC endpoints occasionally rate-limit one IP. Override or add your own fast Ethereum RPC (e.g., Alchemy/Infura/QuickNode/private node):
+     ```bash
+     RPC_URLS_ETHEREUM="https://your-rpc-1,https://eth.rpc.blxrbdn.com" FORCE_RESTART=1 ./start_mac_primary.sh
+     ```
+   - Or lower batch/RPS pressure slightly:
+     ```bash
+     BATCH_SIZE=100 RPC_RPS=15 FORCE_RESTART=1 ./start_mac_primary.sh
+     ```
 
-```bash
-./_setup_mac_full.sh
-```
+3. **`coincurve` fails to install on macOS**
+   - Install Xcode Command Line Tools + Homebrew dependencies first:
+     ```bash
+     xcode-select --install
+     brew install autoconf automake libtool pkg-config
+     .venv/bin/pip install --upgrade pip wheel && .venv/bin/pip install -r requirements.txt
+     ```
 
-Clones **this** repo to `~/seed-hunter-mac` (not `seed-hunter`), installs venv, starts Mac primary.
+4. **Auto-push to GitHub fails (`403` / auth error in `git_push.log`)**
+   - Ensure GitHub CLI is authenticated as **`SirCharan`** (the repo owner), or set a repo-local credential helper:
+     ```bash
+     gh auth status
+     gh auth login   # sign in as SirCharan if needed
+     .venv/bin/python git_push_capital.py --drain --kind activity
+     ```
+   - Local files (`capital_seeds.jsonl`, `activity_seeds.jsonl`) are always preserved even if `git push` fails.
 
-## License / honesty
+5. **Mac sleeps when lid is closed**
+   - Re-run `sudo ./mac_always_on.sh`, keep AC power attached, and either leave the lid slightly open or plug in an HDMI/USB-C dummy display adapter.
 
-Brute-forcing BIP39 space is astronomically unlikely to succeed. This is an experimental adaptive hunt, not a get-rich scheme.
+6. **MacBook Air runs too hot / throttles**
+   - Drop from 12 workers to 8 or 6:
+     ```bash
+     RAND_WORKERS=6 FORCE_RESTART=1 ./start_mac_primary.sh
+     ```
+
+---
+
+## Sister Repo Notice
+- `SirCharan/seed-hunter-unique` (this repo): unique-words-only hunt (`--unique-words`).
+- `SirCharan/seed-hunter`: legacy all-words repo. Do not merge progress files across repos.

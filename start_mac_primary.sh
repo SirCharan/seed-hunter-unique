@@ -1,23 +1,23 @@
 #!/bin/bash
 # Mac primary hunter — UNIQUE-WORDS parallel random checkers (MacBook Air M2).
-# Keeps Mac awake via caffeinate, then runs 8 parallel random unique-word workers
-# (1 per M2 core, or set RAND_WORKERS=6 for cooler fanless operation).
+# Dedicated plugged-in M2 Air (8 cores): 12 workers keep CPU + async RPC pipelined.
 #
 # Usage:
 #   ./start_mac_primary.sh
-#   RAND_WORKERS=6 FORCE_RESTART=1 ./start_mac_primary.sh
+#   RAND_WORKERS=12 FORCE_RESTART=1 ./start_mac_primary.sh
+#   RAND_WORKERS=16 FORCE_RESTART=1 ./start_mac_primary.sh   # max aggressive
 set -euo pipefail
 cd "$(dirname "$0")"
 
 export HUNT_MODE="${HUNT_MODE:-random}"
-export RAND_WORKERS="${RAND_WORKERS:-8}"
+export RAND_WORKERS="${RAND_WORKERS:-12}"
 export UNIQUE_WORDS="${UNIQUE_WORDS:-1}"
 export BACKEND="${BACKEND:-rpc}"
 export CHECK_MODE="${CHECK_MODE:-both}"
 export CHAINS="${CHAINS:-ethereum}"
 export BATCH_SIZE="${BATCH_SIZE:-250}"
-export MAX_CONCURRENT="${MAX_CONCURRENT:-12}"
-export RPC_RPS="${RPC_RPS:-25}"
+export MAX_CONCURRENT="${MAX_CONCURRENT:-16}"
+export RPC_RPS="${RPC_RPS:-30}"
 export SAVE_ACTIVITY="${SAVE_ACTIVITY:-1}"
 export ENRICH_ETHERSCAN="${ENRICH_ETHERSCAN:-1}"
 
