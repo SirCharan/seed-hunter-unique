@@ -114,6 +114,10 @@ if ((${#kill_stalled[@]} > 0)); then
   sleep 1
 fi
 
+if [[ "$IS_MAC" -eq 0 && -f tg_notify.py ]]; then
+  "${PYTHON:-python3}" tg_notify.py --sync >> tg_notify.log 2>&1 || true
+fi
+
 N="$(count_procs)"
 if [[ "$N" -ge "$EXPECT" && ${#kill_stalled[@]} -eq 0 ]]; then
   echo "$TS ok procs=$N (want>=$EXPECT mode=$HUNT_MODE)" >> "$LOG"

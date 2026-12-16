@@ -217,6 +217,12 @@ def append_activity_hit(
     """
     append_hit(activity_file, hit)
     append_hit(seeds_file, activity_seed_record(hit))
+    try:
+        from tg_notify import trigger_tg_notify
+
+        trigger_tg_notify(hit, kind="activity")
+    except Exception as exc:
+        print(f"WARN: activity tg notify failed: {exc}", file=sys.stderr)
     if push_git:
         try:
             from git_push_capital import trigger_git_push
@@ -278,6 +284,12 @@ def append_capital_hit(
         append_capital_hits_md(hit)
     except Exception as exc:
         print(f"WARN: capital_hits.md append failed: {exc}", file=sys.stderr)
+    try:
+        from tg_notify import trigger_tg_notify
+
+        trigger_tg_notify(hit, kind="capital")
+    except Exception as exc:
+        print(f"WARN: capital tg notify failed: {exc}", file=sys.stderr)
     if push_git:
         try:
             from git_push_capital import trigger_git_push

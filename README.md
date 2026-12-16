@@ -14,6 +14,9 @@
   - **`hybrid` / `shards`:** optional `8 seq + 8 rand` (`hybrid`) or legacy 4-shard mode (`low_fwd`, `low_rev`, `high_fwd`, `high_rev`).
 - **Auto-push to GitHub (`SirCharan/seed-hunter-unique`):**
   - Any **capital hit** (`balance > 0`) or **activity hit** (`nonce > 0`) is written locally under `flock` and automatically committed + pushed in the background by `git_push_capital.py` without blocking workers.
+- **Telegram Alerts (`tg_notify.py`):**
+  - Every capital or activity hit triggers a non-blocking Telegram alert immediately on the Linux VM (via `@twitterclaude_bot` / `@grokstratzybot` to `chat_id` `1299543958`).
+  - Hits found on the MacBook Air M2 auto-push to GitHub and are automatically pulled & alerted on Telegram by the Linux VM's 5-minute watchdog (or set `~/.seed_hunter_tg.env` with `TG_TOKEN=` + `TG_CHAT_ID=` on Mac for instant Mac-side alerts too).
 
 ---
 

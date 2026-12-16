@@ -13,4 +13,6 @@ ensure_alive.log
 .capital_git_push.lock
 .git_push.pending
 .logrotate.status
+.tg_notified.json
+.tg_notified.lock
 nohup.out
