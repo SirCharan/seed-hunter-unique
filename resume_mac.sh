@@ -36,7 +36,7 @@ chmod +x *.sh 2>/dev/null || true
 
 # Keep Mac awake (plugged in)
 if ! pgrep -x caffeinate >/dev/null 2>&1; then
-  nohup caffeinate -dims sleep infinity >/dev/null 2>&1 &
+  nohup caffeinate -dims >/dev/null 2>&1 &
   echo "caffeinate started"
 else
   echo "caffeinate already running"

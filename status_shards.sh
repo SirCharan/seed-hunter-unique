@@ -2,17 +2,19 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 
-HUNT_MODE="${HUNT_MODE:-hybrid}"
 if [[ "$(uname -s)" == "Darwin" ]]; then
   HUNT_MODE="${HUNT_MODE:-random}"
   WPS=1
   EXPECT="${RAND_WORKERS:-8}"
-elif [[ "$HUNT_MODE" == "hybrid" ]]; then
-  WPS=1
-  EXPECT=16
 else
-  WPS="${WORKERS_PER_SHARD:-4}"
-  EXPECT=$((WPS * 4))
+  HUNT_MODE="${HUNT_MODE:-hybrid}"
+  if [[ "$HUNT_MODE" == "hybrid" ]]; then
+    WPS=1
+    EXPECT=16
+  else
+    WPS="${WORKERS_PER_SHARD:-4}"
+    EXPECT=$((WPS * 4))
+  fi
 fi
 
 echo "TIME: $(date '+%Y-%m-%d %H:%M %Z')"
@@ -42,6 +44,7 @@ else
   echo "CAPITAL_SEEDS: 0"
 fi
 
+export HUNT_MODE
 PY="${PYTHON:-.venv/bin/python}"
 if [[ ! -x "$PY" ]]; then
   PY=python3
@@ -56,17 +59,23 @@ from collections import defaultdict
 
 from seed_hunter_async import entropy_index_to_phrase
 
-ALL_SHARDS = (
-    [f"univ_{i}" for i in range(8)]
-    + [f"rand_{i}" for i in range(16)]
-    + ["low_fwd", "low_rev", "high_fwd", "high_rev"]
-)
+hunt_mode = os.environ.get("HUNT_MODE", "hybrid")
+if hunt_mode == "random":
+    ALL_SHARDS = [f"rand_{i}" for i in range(16)]
+elif hunt_mode == "hybrid":
+    ALL_SHARDS = [f"univ_{i}" for i in range(8)] + [f"rand_{i}" for i in range(16)]
+else:
+    ALL_SHARDS = ["low_fwd", "low_rev", "high_fwd", "high_rev"]
+allowed = set(ALL_SHARDS)
 
 walk_rates = defaultdict(float)
 rpc_rates = defaultdict(float)
 
 for name in sorted(os.listdir(".")):
     if not (name.startswith("shard_") and name.endswith(".log")):
+        continue
+    key = name.split("_w")[0].replace("shard_", "")
+    if key not in allowed:
         continue
     try:
         o = subprocess.check_output(["tail", "-c", "1200", name], stderr=subprocess.DEVNULL)
@@ -75,7 +84,6 @@ for name in sorted(os.listdir(".")):
     text = o.decode("utf-8", errors="ignore")
     m_walk = re.findall(r"walk_rate=([0-9.]+)", text)
     m_rpc = re.findall(r"rpc_rate=([0-9.]+)", text)
-    key = name.split("_w")[0].replace("shard_", "")
     if m_walk:
         walk_rates[key] += float(m_walk[-1])
     if m_rpc:

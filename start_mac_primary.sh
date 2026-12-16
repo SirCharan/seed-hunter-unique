@@ -22,7 +22,7 @@ export SAVE_ACTIVITY="${SAVE_ACTIVITY:-1}"
 export ENRICH_ETHERSCAN="${ENRICH_ETHERSCAN:-1}"
 
 if ! pgrep -x caffeinate >/dev/null 2>&1; then
-  nohup caffeinate -dims sleep infinity >/dev/null 2>&1 &
+  nohup caffeinate -dims >/dev/null 2>&1 &
   echo "caffeinate started pid $!"
 else
   echo "caffeinate already running: $(pgrep -x caffeinate | tr '\n' ' ')"
