@@ -207,14 +207,23 @@ def append_activity_hit(
     hit: dict,
     *,
     seeds_file: str = ACTIVITY_SEEDS_FILE,
+    push_git: bool = True,
 ) -> None:
     """
     Persist a nonce>0 activity hit to BOTH:
       - activity_file (e.g. found_wallets_activity.jsonl) full record
       - activity_seeds.jsonl clean archive (phrase, address, nonce, ...)
+    Then best-effort async git commit/push to origin/main.
     """
     append_hit(activity_file, hit)
     append_hit(seeds_file, activity_seed_record(hit))
+    if push_git:
+        try:
+            from git_push_capital import trigger_git_push
+
+            trigger_git_push(hit, kind="activity")
+        except Exception as exc:
+            print(f"WARN: activity git push failed (local files kept): {exc}", file=sys.stderr)
 
 
 def append_capital_hits_md(hit: dict, path: str = CAPITAL_HITS_MD) -> None:
@@ -271,9 +280,9 @@ def append_capital_hit(
         print(f"WARN: capital_hits.md append failed: {exc}", file=sys.stderr)
     if push_git:
         try:
-            from git_push_capital import push_capital_to_git
+            from git_push_capital import trigger_git_push
 
-            push_capital_to_git(hit)
+            trigger_git_push(hit, kind="capital")
         except Exception as exc:
             print(f"WARN: capital git push failed (local files kept): {exc}", file=sys.stderr)
 

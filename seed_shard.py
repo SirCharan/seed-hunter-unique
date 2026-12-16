@@ -28,6 +28,7 @@ import asyncio
 import atexit
 import json
 import os
+import secrets
 import signal
 import sys
 import time
@@ -42,7 +43,9 @@ except ImportError:
 
 from seed_hunter_async import (
     DEFAULT_PATH,
+    MNEMO,
     derive_address_sync,
+    derive_addresses_batch_sync,
     entropy_index_to_phrase,
     valid_mnemonic_space,
 )
@@ -77,7 +80,8 @@ class ShardSpec:
     lo: int
     hi: int
     direction: int  # +1 forward, -1 reverse
-    parity: int
+    parity: Optional[int]  # 0, 1, or None (all indices)
+    mode: str = "seq"  # seq | rand
 
 
 @dataclass(frozen=True)
@@ -106,14 +110,27 @@ class Config:
     unique_words: bool
 
 
+SHARD_CHOICES = (
+    ["low_fwd", "low_rev", "high_fwd", "high_rev"]
+    + [f"univ_{i}" for i in range(8)]
+    + [f"rand_{i}" for i in range(8)]
+)
+
+
 def shard_specs(space: int) -> Dict[str, ShardSpec]:
     mid = space // 2
-    return {
+    specs: Dict[str, ShardSpec] = {
         "low_fwd": ShardSpec("low_fwd", 0, mid, +1, 0),
         "low_rev": ShardSpec("low_rev", 0, mid, -1, 1),
         "high_fwd": ShardSpec("high_fwd", mid, space, +1, 0),
         "high_rev": ShardSpec("high_rev", mid, space, -1, 1),
     }
+    for i in range(8):
+        lo = (i * space) // 8
+        hi = ((i + 1) * space) // 8
+        specs[f"univ_{i}"] = ShardSpec(f"univ_{i}", lo, hi, +1, None, mode="seq")
+        specs[f"rand_{i}"] = ShardSpec(f"rand_{i}", 0, space, +1, None, mode="rand")
+    return specs
 
 
 def words_all_unique(phrase: str) -> bool:
@@ -127,7 +144,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--shard",
         required=True,
-        choices=["low_fwd", "low_rev", "high_fwd", "high_rev"],
+        choices=SHARD_CHOICES,
     )
     p.add_argument("--worker-id", type=int, default=0)
     p.add_argument("--workers", type=int, default=1)
@@ -278,13 +295,14 @@ def load_int(path: str) -> Optional[int]:
         return None
 
 
-def save_int(path: str, val: int) -> None:
-    """Atomic progress write + fsync so kill/reboot can resume the same index."""
+def save_int(path: str, val: int, *, fsync: bool = False) -> None:
+    """Atomic progress write so kill/reboot can resume the same index."""
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(str(val))
-        f.flush()
-        os.fsync(f.fileno())
+        if fsync:
+            f.flush()
+            os.fsync(f.fileno())
     os.replace(tmp, path)
 
 
@@ -294,9 +312,18 @@ def phrase_path_for(progress_file: str) -> str:
     return progress_file + ".phrase.txt"
 
 
-def save_progress_and_phrase(progress_file: str, idx: int, length: int = 12) -> str:
-    """Persist index + human-readable phrase for resume after crash/close."""
-    save_int(progress_file, idx)
+def save_progress_and_phrase(
+    progress_file: str,
+    idx: int,
+    length: int = 12,
+    *,
+    write_phrase: bool = True,
+    fsync: bool = False,
+) -> str:
+    """Persist index (+ optional human-readable phrase for resume/monitoring)."""
+    save_int(progress_file, idx, fsync=fsync)
+    if not write_phrase:
+        return ""
     phrase = "?"
     try:
         phrase = entropy_index_to_phrase(idx, length)
@@ -307,8 +334,9 @@ def save_progress_and_phrase(progress_file: str, idx: int, length: int = 12) -> 
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(f"{idx}\n{phrase}\n")
-            f.flush()
-            os.fsync(f.fileno())
+            if fsync:
+                f.flush()
+                os.fsync(f.fileno())
         os.replace(tmp, ppath)
     except OSError:
         pass
@@ -328,12 +356,61 @@ def _parity_count(lo: int, hi: int, parity: int) -> int:
     return ((hi - 1 - base) // 2) + 1
 
 
+def _first_unique_index(lo: int, hi: int, length: int) -> int:
+    """Earliest entropy index >= lo whose BIP39 phrase has all unique words."""
+    if length != 12:
+        return lo
+    wl = MNEMO.wordlist
+    w0 = wl.index(entropy_index_to_phrase(lo, 12).split()[0])
+    chosen = [w0]
+    for w in range(len(wl)):
+        if w != w0:
+            chosen.append(w)
+            if len(chosen) == 11:
+                break
+    used = set(chosen)
+    prefix_words = [wl[i] for i in chosen]
+    prefix_bits = "".join(f"{i:011b}" for i in chosen)
+    for w11 in range(len(wl)):
+        if w11 in used:
+            continue
+        if MNEMO.check(" ".join(prefix_words + [wl[w11]])):
+            idx = int(prefix_bits + f"{(w11 >> 4):07b}", 2)
+            if lo <= idx < hi and words_all_unique(entropy_index_to_phrase(idx, 12)):
+                return idx
+    return lo
+
+
+def _draw_random_unique_idx(lo: int, hi: int, length: int, unique_words: bool) -> tuple[int, int]:
+    """Draw a random valid index in [lo, hi); returns (idx, skipped_non_unique)."""
+    span = hi - lo
+    skipped = 0
+    while True:
+        cand = lo + secrets.randbelow(span)
+        if not unique_words or words_all_unique(entropy_index_to_phrase(cand, length)):
+            return cand, skipped
+        skipped += 1
+
+
 def initial_index(cfg: Config) -> Optional[int]:
     s = cfg.shard
+    if s.mode == "rand":
+        idx, _ = _draw_random_unique_idx(s.lo, s.hi, cfg.length, cfg.unique_words)
+        return idx
+
     saved = load_int(cfg.progress_file)
     if saved is not None:
-        if s.lo <= saved < s.hi and saved % 2 == s.parity:
+        if s.lo <= saved < s.hi and (s.parity is None or saved % 2 == s.parity):
             return saved
+
+    if s.parity is None:
+        if s.lo >= s.hi or cfg.worker_id >= (s.hi - s.lo):
+            return None
+        start = _first_unique_index(s.lo, s.hi, cfg.length) if cfg.unique_words else s.lo
+        rem = (start - s.lo) % cfg.num_workers
+        offset = (cfg.worker_id - rem) % cfg.num_workers
+        idx = start + offset
+        return idx if idx < s.hi else None
 
     base = _parity_base(s.lo, s.parity)
     if base is None or base >= s.hi:
@@ -353,6 +430,12 @@ def initial_index(cfg: Config) -> Optional[int]:
 
 def next_index(cfg: Config, idx: int) -> Optional[int]:
     s = cfg.shard
+    if s.mode == "rand":
+        nxt, _ = _draw_random_unique_idx(s.lo, s.hi, cfg.length, cfg.unique_words)
+        return nxt
+    if s.parity is None:
+        nxt = idx + s.direction * cfg.num_workers
+        return nxt if s.lo <= nxt < s.hi else None
     step = 2 * cfg.num_workers
     nxt = idx + s.direction * step
     if s.direction > 0:
@@ -467,39 +550,80 @@ def _progress_line(
     )
 
 
-async def process_batch_rpc(
+def _prepare_batch_sync(
+    indices: Sequence[int],
+    length: int,
+    path: str,
+    unique_words: bool,
+    shard_name: str,
+) -> tuple[List[dict], List[str], int]:
+    """Filter unique phrases and derive addresses in a single GIL-releasing C batch."""
+    valid_pairs: List[tuple[int, str]] = []
+    phrases: List[str] = []
+    skipped = 0
+    for idx in indices:
+        phrase = entropy_index_to_phrase(idx, length)
+        if unique_words and not words_all_unique(phrase):
+            skipped += 1
+            continue
+        valid_pairs.append((idx, phrase))
+        phrases.append(phrase)
+
+    if not phrases:
+        return [], [], skipped
+
+    derived = derive_addresses_batch_sync(phrases, path)
+    now = time.time()
+    entries: List[dict] = []
+    addrs: List[str] = []
+    src = f"shard:{shard_name}"
+    for (idx, phrase), addr in zip(valid_pairs, derived):
+        if not addr:
+            continue
+        entries.append(
+            {
+                "phrase": phrase,
+                "address": addr,
+                "path": path,
+                "index": idx,
+                "timestamp": now,
+                "source": src,
+            }
+        )
+        addrs.append(addr)
+    return entries, addrs, skipped
+
+
+def _prepare_rand_batch_sync(
+    lo: int,
+    hi: int,
+    batch_size: int,
+    length: int,
+    path: str,
+    unique_words: bool,
+    shard_name: str,
+) -> tuple[List[dict], List[str], int, int, int]:
+    """Draw random unique-word indices + derive addresses in one GIL-releasing C batch."""
+    indices: List[int] = []
+    draw_skips = 0
+    while len(indices) < batch_size:
+        ridx, sk = _draw_random_unique_idx(lo, hi, length, unique_words)
+        draw_skips += sk
+        indices.append(ridx)
+    entries, addrs, skip = _prepare_batch_sync(indices, length, path, unique_words, shard_name)
+    return entries, addrs, draw_skips + skip, len(indices) + draw_skips, indices[-1]
+
+
+async def _check_derived_batch_rpc(
     cfg: Config,
     rpc,
     session: aiohttp.ClientSession,
-    indices: Sequence[int],
-) -> tuple[int, int, int]:
-    """Derive + RPC-check a batch. Returns (capital_hits, activity_hits, skipped_unique)."""
-    loop = asyncio.get_running_loop()
-    entries = []
-    addrs = []
-    skipped = 0
-    for idx in indices:
-        phrase = entropy_index_to_phrase(idx, cfg.length)
-        if cfg.unique_words and not words_all_unique(phrase):
-            # Skip RPC; progress still advances via caller (index walk continues).
-            skipped += 1
-            continue
-        addr = await loop.run_in_executor(None, derive_address_sync, phrase, cfg.path)
-        if not addr:
-            continue
-        entry = {
-            "phrase": phrase,
-            "address": addr,
-            "path": cfg.path,
-            "index": idx,
-            "timestamp": time.time(),
-            "source": f"shard:{cfg.shard.name}",
-        }
-        entries.append(entry)
-        addrs.append(addr)
-
+    entries: List[dict],
+    addrs: List[str],
+) -> tuple[int, int]:
+    """Send derived addresses via RPC and record any capital/activity hits."""
     if not entries:
-        return 0, 0, skipped
+        return 0, 0
 
     by_addr = await rpc.check_addresses_batch(session, addrs, mode=cfg.check_mode)
     cap_n = 0
@@ -517,17 +641,37 @@ async def process_batch_rpc(
         for hit in capital:
             if cfg.enrich_etherscan and cfg.api_keys:
                 hit = await enrich_hit_etherscan(hit, session, cfg.api_keys)
-            # Dual-write: found_wallets_capital.jsonl + capital_seeds.jsonl
             append_capital_hit(cfg.results_file, hit)
             _print_capital(hit, cfg.shard.name, entry["index"])
             cap_n += 1
         if cfg.save_activity:
             for hit in activity:
-                # Dual-write: found_wallets_activity.jsonl + activity_seeds.jsonl
-                # Always includes phrase + address + nonce for GitHub archive
                 append_activity_hit(cfg.activity_file, hit)
                 _print_activity(hit, cfg.shard.name, entry["index"])
                 act_n += 1
+    return cap_n, act_n
+
+
+async def process_batch_rpc(
+    cfg: Config,
+    rpc,
+    session: aiohttp.ClientSession,
+    indices: Sequence[int],
+) -> tuple[int, int, int]:
+    """Derive + RPC-check a batch. Returns (capital_hits, activity_hits, skipped_unique)."""
+    loop = asyncio.get_running_loop()
+    entries, addrs, skipped = await loop.run_in_executor(
+        None,
+        _prepare_batch_sync,
+        indices,
+        cfg.length,
+        cfg.path,
+        cfg.unique_words,
+        cfg.shard.name,
+    )
+    if not entries:
+        return 0, 0, skipped
+    cap_n, act_n = await _check_derived_batch_rpc(cfg, rpc, session, entries, addrs)
     return cap_n, act_n, skipped
 
 
@@ -623,7 +767,9 @@ async def run(cfg: Config) -> int:
         cur = _last.get("idx")
         if cur is not None:
             try:
-                save_progress_and_phrase(cfg.progress_file, int(cur), cfg.length)
+                save_progress_and_phrase(
+                    cfg.progress_file, int(cur), cfg.length, write_phrase=True, fsync=True
+                )
             except Exception:
                 pass
 
@@ -654,44 +800,138 @@ async def run(cfg: Config) -> int:
             rpc = build_rpc_client(cfg.chains, rpc_overrides=overrides, max_rps=cfg.rpc_rps)
             print(f"RPC chains ready: {', '.join(rpc.chains)}")
 
-            batch_idx: List[int] = []
-            while idx is not None or batch_idx:
-                while idx is not None and len(batch_idx) < cfg.batch_size:
-                    batch_idx.append(idx)
-                    idx = next_index(cfg, idx)
-
-                if not batch_idx:
-                    break
-
-                cap, act, skip = await process_batch_rpc(cfg, rpc, session, batch_idx)
-                capital_total += cap
-                activity_total += act
-                skipped_unique += skip
-                walked += len(batch_idx)
-                rpc_checked += max(0, len(batch_idx) - skip)
-
-                # Progress = next index after this batch (or last if done)
-                cur_idx = idx if idx is not None else batch_idx[-1]
-                _last["idx"] = cur_idx
-                phrase = save_progress_and_phrase(cfg.progress_file, cur_idx, cfg.length)
-                batch_idx = []
-
-                if walked % (cfg.batch_size * 2) == 0 or walked <= cfg.batch_size:
-                    elapsed = time.time() - t0
-                    walk_rate = walked / elapsed if elapsed > 0 else 0.0
-                    rpc_rate = rpc_checked / elapsed if elapsed > 0 else 0.0
-                    _progress_line(
-                        cfg,
-                        walked=walked,
-                        rpc_checked=rpc_checked,
-                        skipped_unique=skipped_unique,
-                        walk_rate=walk_rate,
-                        rpc_rate=rpc_rate,
-                        capital_total=capital_total,
-                        activity_total=activity_total,
-                        idx=cur_idx,
-                        phrase=phrase,
+            loop = asyncio.get_running_loop()
+            last_report = 0.0
+            if s.mode == "rand":
+                pending = loop.run_in_executor(
+                    None,
+                    _prepare_rand_batch_sync,
+                    s.lo,
+                    s.hi,
+                    cfg.batch_size,
+                    cfg.length,
+                    cfg.path,
+                    cfg.unique_words,
+                    cfg.shard.name,
+                )
+                while True:
+                    entries, addrs, batch_skips, batch_walked, cur_idx = await pending
+                    pending = loop.run_in_executor(
+                        None,
+                        _prepare_rand_batch_sync,
+                        s.lo,
+                        s.hi,
+                        cfg.batch_size,
+                        cfg.length,
+                        cfg.path,
+                        cfg.unique_words,
+                        cfg.shard.name,
                     )
+                    cap, act = await _check_derived_batch_rpc(cfg, rpc, session, entries, addrs)
+                    capital_total += cap
+                    activity_total += act
+                    skipped_unique += batch_skips
+                    walked += batch_walked
+                    rpc_checked += len(entries)
+
+                    _last["idx"] = cur_idx
+                    now_m = time.monotonic()
+                    should_report = (now_m - last_report) >= 2.0 or last_report == 0.0
+                    phrase = save_progress_and_phrase(
+                        cfg.progress_file, cur_idx, cfg.length, write_phrase=should_report
+                    )
+                    if should_report:
+                        last_report = now_m
+                        elapsed = time.time() - t0
+                        walk_rate = walked / elapsed if elapsed > 0 else 0.0
+                        rpc_rate = rpc_checked / elapsed if elapsed > 0 else 0.0
+                        _progress_line(
+                            cfg,
+                            walked=walked,
+                            rpc_checked=rpc_checked,
+                            skipped_unique=skipped_unique,
+                            walk_rate=walk_rate,
+                            rpc_rate=rpc_rate,
+                            capital_total=capital_total,
+                            activity_total=activity_total,
+                            idx=cur_idx,
+                            phrase=phrase,
+                        )
+            else:
+                def _next_seq_batch() -> tuple[List[int], Optional[int]]:
+                    nonlocal idx
+                    b: List[int] = []
+                    while idx is not None and len(b) < cfg.batch_size:
+                        b.append(idx)
+                        idx = next_index(cfg, idx)
+                    cur = idx if idx is not None else (b[-1] if b else None)
+                    return b, cur
+
+                batch_idx, cur_idx = _next_seq_batch()
+                pending = (
+                    loop.run_in_executor(
+                        None,
+                        _prepare_batch_sync,
+                        batch_idx,
+                        cfg.length,
+                        cfg.path,
+                        cfg.unique_words,
+                        cfg.shard.name,
+                    )
+                    if batch_idx
+                    else None
+                )
+                while pending is not None:
+                    entries, addrs, skip = await pending
+                    batch_len = len(batch_idx)
+                    this_cur_idx = cur_idx
+
+                    batch_idx, cur_idx = _next_seq_batch()
+                    pending = (
+                        loop.run_in_executor(
+                            None,
+                            _prepare_batch_sync,
+                            batch_idx,
+                            cfg.length,
+                            cfg.path,
+                            cfg.unique_words,
+                            cfg.shard.name,
+                        )
+                        if batch_idx
+                        else None
+                    )
+
+                    cap, act = await _check_derived_batch_rpc(cfg, rpc, session, entries, addrs)
+                    capital_total += cap
+                    activity_total += act
+                    skipped_unique += skip
+                    walked += batch_len
+                    rpc_checked += len(entries)
+
+                    if this_cur_idx is not None:
+                        _last["idx"] = this_cur_idx
+                        now_m = time.monotonic()
+                        should_report = (now_m - last_report) >= 2.0 or last_report == 0.0 or pending is None
+                        phrase = save_progress_and_phrase(
+                            cfg.progress_file, this_cur_idx, cfg.length, write_phrase=should_report
+                        )
+                        if should_report:
+                            last_report = now_m
+                            elapsed = time.time() - t0
+                            walk_rate = walked / elapsed if elapsed > 0 else 0.0
+                            rpc_rate = rpc_checked / elapsed if elapsed > 0 else 0.0
+                            _progress_line(
+                                cfg,
+                                walked=walked,
+                                rpc_checked=rpc_checked,
+                                skipped_unique=skipped_unique,
+                                walk_rate=walk_rate,
+                                rpc_rate=rpc_rate,
+                                capital_total=capital_total,
+                                activity_total=activity_total,
+                                idx=this_cur_idx,
+                                phrase=phrase,
+                            )
         else:
             client = EtherscanClient(cfg.api_keys, cfg.rate_limit)
             while idx is not None:

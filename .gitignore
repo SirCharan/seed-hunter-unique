@@ -11,4 +11,6 @@ shard_*.log
 ensure_alive.log
 *.log
 .capital_git_push.lock
+.git_push.pending
+.logrotate.status
 nohup.out

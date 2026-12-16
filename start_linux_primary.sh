@@ -34,9 +34,9 @@ fi
 BACKEND="${BACKEND:-rpc}"
 CHECK_MODE="${CHECK_MODE:-both}"
 CHAINS="${CHAINS:-ethereum}"
-BATCH_SIZE="${BATCH_SIZE:-20}"
-MAX_CONCURRENT="${MAX_CONCURRENT:-8}"
-RPC_RPS="${RPC_RPS:-20}"
+BATCH_SIZE="${BATCH_SIZE:-40}"
+MAX_CONCURRENT="${MAX_CONCURRENT:-16}"
+RPC_RPS="${RPC_RPS:-40}"
 RESULTS="${RESULTS:-found_wallets_capital.jsonl}"
 ACTIVITY="${ACTIVITY:-found_wallets_activity.jsonl}"
 SAVE_ACTIVITY="${SAVE_ACTIVITY:-1}"
@@ -67,11 +67,17 @@ pkill -f 'seed_hunter_random.py' 2>/dev/null || true
 pkill -f 'seed_stream.py --workers' 2>/dev/null || true
 
 if [[ "${FORCE_RESTART:-0}" == "1" ]]; then
-  pkill -f 'seed_shard.py --shard' 2>/dev/null || true
+  ./kill_shards.sh >/dev/null 2>&1 || true
   sleep 1
 fi
 
-SHARDS=(low_fwd low_rev high_fwd high_rev)
+HUNT_MODE="${HUNT_MODE:-hybrid}"
+if [[ "$HUNT_MODE" == "hybrid" ]]; then
+  SHARDS=(univ_0 univ_1 univ_2 univ_3 univ_4 univ_5 univ_6 univ_7 rand_0 rand_1 rand_2 rand_3 rand_4 rand_5 rand_6 rand_7)
+  WORKERS_PER_SHARD=1
+else
+  SHARDS=(low_fwd low_rev high_fwd high_rev)
+fi
 started=0
 skipped=0
 
@@ -82,7 +88,13 @@ for SHARD in "${SHARDS[@]}"; do
     if [[ "${TRUNCATE_LOGS:-0}" == "1" ]]; then
       : > "$LOG"
     fi
-    if pgrep -f "seed_shard.py --shard ${SHARD} --workers ${NW} --worker-id ${W} " >/dev/null 2>&1; then
+    if [[ "$UNIQUE_WORDS" == "1" ]]; then
+      if ps -C python,python3 -o args= 2>/dev/null | grep -F "seed_shard.py --shard ${SHARD} --workers ${NW} --worker-id ${W} " | grep -qF -- "--unique-words"; then
+        echo "already running ${SHARD} w${W}"
+        skipped=$((skipped + 1))
+        continue
+      fi
+    elif ps -C python,python3 -o args= 2>/dev/null | grep -qF "seed_shard.py --shard ${SHARD} --workers ${NW} --worker-id ${W} "; then
       echo "already running ${SHARD} w${W}"
       skipped=$((skipped + 1))
       continue
@@ -111,24 +123,41 @@ for SHARD in "${SHARDS[@]}"; do
       ENV_ARGS=(env "ETHERSCAN_API_KEY=${ETHERSCAN_API_KEY}")
     fi
 
-    nohup "${ENV_ARGS[@]}" "$PY" seed_shard.py \
-      --shard "$SHARD" \
-      --workers "$NW" \
-      --worker-id "$W" \
-      --backend "$BACKEND" \
-      --check-mode "$CHECK_MODE" \
-      --chains "$CHAINS" \
-      --batch-size "$BATCH_SIZE" \
-      --max-concurrent "$MAX_CONCURRENT" \
-      --rpc-rps "$RPC_RPS" \
-      --capital-only \
-      --min-balance 0 \
-      --rate-limit "$RATE" \
-      --results-file "$RESULTS" \
-      --activity-file "$ACTIVITY" \
-      "${EXTRA[@]}" \
-      >> "$LOG" 2>&1 &
-    echo "started ${SHARD} w${W} pid $!  backend=$BACKEND mode=$CHECK_MODE"
+    CMD_ARGS=(
+      "$PY" seed_shard.py
+      --shard "$SHARD"
+      --workers "$NW"
+      --worker-id "$W"
+      --backend "$BACKEND"
+      --check-mode "$CHECK_MODE"
+      --chains "$CHAINS"
+      --batch-size "$BATCH_SIZE"
+      --max-concurrent "$MAX_CONCURRENT"
+      --rpc-rps "$RPC_RPS"
+      --capital-only
+      --min-balance 0
+      --rate-limit "$RATE"
+      --results-file "$RESULTS"
+      --activity-file "$ACTIVITY"
+      "${EXTRA[@]}"
+    )
+
+    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    if command -v systemd-run >/dev/null 2>&1 && [[ -S "${XDG_RUNTIME_DIR}/bus" ]]; then
+      UNIT="seed-hunter-unique-${SHARD}-w${W}"
+      systemctl --user reset-failed "${UNIT}.service" 2>/dev/null || true
+      systemd-run --user --quiet --collect \
+        --unit="$UNIT" \
+        --property="WorkingDirectory=$(pwd)" \
+        --property="StandardOutput=append:$(pwd)/${LOG}" \
+        --property="StandardError=append:$(pwd)/${LOG}" \
+        "${ENV_ARGS[@]}" "${CMD_ARGS[@]}"
+      pid=$(systemctl --user show -p MainPID --value "${UNIT}.service" 2>/dev/null || echo "?")
+      echo "started ${SHARD} w${W} pid ${pid} (systemd-user) backend=$BACKEND mode=$CHECK_MODE"
+    else
+      nohup "${ENV_ARGS[@]}" "${CMD_ARGS[@]}" >> "$LOG" 2>&1 &
+      echo "started ${SHARD} w${W} pid $!  backend=$BACKEND mode=$CHECK_MODE"
+    fi
     started=$((started + 1))
   done
 done
@@ -142,7 +171,7 @@ echo "etherscan_keys=$NKEYS  enrich=$ENRICH  save_activity=$SAVE_ACTIVITY  uniqu
 echo "capital:  $RESULTS"
 echo "activity: $ACTIVITY  (nonce>0, may be empty balance)"
 echo "started=$started  already_running=$skipped"
-echo "running: $(pgrep -f 'seed_shard.py --shard' 2>/dev/null | wc -l | tr -d ' ')"
+echo "running: $(ps -C python,python3 -o args= 2>/dev/null | grep -cF -- 'seed_shard.py --shard' || true)"
 echo ""
 echo "Monitor:  tail -f shard_low_fwd_w0.log"
 echo "Status:   ./status_shards.sh"

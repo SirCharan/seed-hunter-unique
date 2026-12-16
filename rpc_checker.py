@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import secrets
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -27,13 +28,14 @@ except ImportError:
 # Public RPCs (rotate on failure). Override with env RPC_URLS_<CHAIN> or --rpc.
 DEFAULT_RPCS: Dict[str, List[str]] = {
     "ethereum": [
+        "https://eth.rpc.blxrbdn.com",
+        "https://virginia.rpc.blxrbdn.com",
+        "https://singapore.rpc.blxrbdn.com",
+        "https://uk.rpc.blxrbdn.com",
+        "https://ethereum-rpc.publicnode.com",
         "https://ethereum.publicnode.com",
-        "https://cloudflare-eth.com",
-        "https://eth.llamarpc.com",
-        "https://rpc.ankr.com/eth",
-        "https://1rpc.io/eth",
-        "https://eth.drpc.org",
-        "https://rpc.flashbots.net",
+        "https://eth-rpc-proxy.charandeepkapoor3.workers.dev",
+        "https://rpc.mevblocker.io",
     ],
     "polygon": [
         "https://polygon-bor.publicnode.com",
@@ -124,7 +126,7 @@ class RpcEndpoint:
     url: str
     fails: int = 0
     last_fail: float = 0.0
-    cooldown_s: float = 30.0
+    cooldown_s: float = 10.0
 
     def healthy(self) -> bool:
         if self.fails <= 0:
@@ -148,14 +150,14 @@ class RpcChainClient:
         urls: Sequence[str],
         *,
         max_rps: float = 25.0,
-        request_timeout: float = 15.0,
+        request_timeout: float = 10.0,
     ):
         self.chain = chain
         self.chain_id = CHAIN_IDS.get(chain, 0)
         self.endpoints = [RpcEndpoint(u) for u in urls if u]
         if not self.endpoints:
             raise ValueError(f"No RPC URLs for chain {chain!r}")
-        self._idx = 0
+        self._idx = secrets.randbelow(len(self.endpoints))
         self._min_interval = 1.0 / max(max_rps, 0.1)
         self._last_req = 0.0
         self._lock = asyncio.Lock()
@@ -197,7 +199,7 @@ class RpcChainClient:
                     if resp.status in (429, 502, 503, 504):
                         ep.mark_fail()
                         last_err = f"http {resp.status}"
-                        await asyncio.sleep(0.2)
+                        await asyncio.sleep(0.05)
                         continue
                     if resp.status != 200:
                         ep.mark_fail()
@@ -205,24 +207,31 @@ class RpcChainClient:
                         continue
                     data = await resp.json(content_type=None)
                     if not isinstance(data, list):
-                        # Some nodes return single object for 1-item batch
-                        if isinstance(data, dict):
+                        # Some nodes return single object for error or 1-item batch
+                        if isinstance(data, dict) and "result" in data:
                             data = [data]
                         else:
                             ep.mark_fail()
                             last_err = "bad json shape"
                             continue
-                    ep.mark_ok()
-                    # Index by id
+                    # Index by id and ensure at least one result (avoid silent auth/limit errors)
                     by_id = {}
+                    has_result = False
                     for item in data:
                         if isinstance(item, dict) and "id" in item:
                             by_id[item["id"]] = item
+                            if "result" in item:
+                                has_result = True
+                    if not has_result:
+                        ep.mark_fail()
+                        last_err = "no result in batch"
+                        continue
+                    ep.mark_ok()
                     return [by_id.get(p["id"], {}) for p in payload]
             except Exception as exc:
                 ep.mark_fail()
                 last_err = str(exc)
-                await asyncio.sleep(0.15)
+                await asyncio.sleep(0.05)
         return None
 
     async def check_addresses(

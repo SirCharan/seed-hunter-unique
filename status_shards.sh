@@ -2,19 +2,22 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 
-# Mac default: 4 shards × WORKERS_PER_SHARD(2) = 8. Architecture is always 4 shards.
-WPS="${WORKERS_PER_SHARD:-2}"
-EXPECT=$((WPS * 4))
+HUNT_MODE="${HUNT_MODE:-hybrid}"
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  WPS="${WORKERS_PER_SHARD:-2}"
+  EXPECT=$((WPS * 4))
+elif [[ "$HUNT_MODE" == "hybrid" ]]; then
+  WPS=1
+  EXPECT=16
+else
+  WPS="${WORKERS_PER_SHARD:-4}"
+  EXPECT=$((WPS * 4))
+fi
 
 echo "TIME: $(date '+%Y-%m-%d %H:%M %Z')"
 echo "DISK: $(df -h . | awk 'NR==2 {print $4}') free"
-echo "SHARD_PROCS: $(pgrep -f 'seed_shard.py --shard' 2>/dev/null | wc -l | tr -d ' ')"
-echo "EXPECT_SHARD_PROCS: $EXPECT  (${WPS} workers × 4 shards)"
-echo "SHARDS: always 4 (low_fwd low_rev high_fwd high_rev) — fixed by design"
-echo "WORKERS_PER_SHARD: $WPS  (do NOT change after first run — reshuffles coverage)"
-echo "MAC_SAFE_MAX: WORKERS_PER_SHARD=3→12 procs, or 4→16 (Air: prefer 2–3). Never >6."
-echo "OLD_STREAM: $(pgrep -f 'seed_stream.py --workers' 2>/dev/null | wc -l | tr -d ' ')"
-echo "RANDOM: $(pgrep -f 'seed_hunter_random.py' 2>/dev/null | wc -l | tr -d ' ')"
+echo "SHARD_PROCS: $(ps -C python,python3 -o args= 2>/dev/null | grep -F -- 'seed_shard.py --shard ' | grep -cF -- '--unique-words' || true)"
+echo "EXPECT_SHARD_PROCS: $EXPECT  (mode=$HUNT_MODE)"
 echo "CAFFEINATE: $(pgrep -x caffeinate 2>/dev/null | tr '\n' ' ' || echo none)"
 
 if [[ -f found_wallets_capital.jsonl ]]; then
@@ -52,12 +55,14 @@ from collections import defaultdict
 
 from seed_hunter_async import entropy_index_to_phrase
 
-SHARDS = ("low_fwd", "low_rev", "high_fwd", "high_rev")
+ALL_SHARDS = (
+    [f"univ_{i}" for i in range(8)]
+    + [f"rand_{i}" for i in range(8)]
+    + ["low_fwd", "low_rev", "high_fwd", "high_rev"]
+)
 
 walk_rates = defaultdict(float)
 rpc_rates = defaultdict(float)
-# fallback from old log format rate=
-legacy_rates = defaultdict(float)
 
 for name in sorted(os.listdir(".")):
     if not (name.startswith("shard_") and name.endswith(".log")):
@@ -69,32 +74,25 @@ for name in sorted(os.listdir(".")):
     text = o.decode("utf-8", errors="ignore")
     m_walk = re.findall(r"walk_rate=([0-9.]+)", text)
     m_rpc = re.findall(r"rpc_rate=([0-9.]+)", text)
-    m_legacy = re.findall(r"(?<![_\w])rate=([0-9.]+)", text)
-    key = name.split("_w")[0]
+    key = name.split("_w")[0].replace("shard_", "")
     if m_walk:
         walk_rates[key] += float(m_walk[-1])
     if m_rpc:
         rpc_rates[key] += float(m_rpc[-1])
-    if m_legacy and not m_walk:
-        legacy_rates[key] += float(m_legacy[-1])
 
-agg_walk = sum(walk_rates.values()) or sum(legacy_rates.values())
+agg_walk = sum(walk_rates.values())
 agg_rpc = sum(rpc_rates.values())
-print(f"AGG_WALK_RATE: {agg_walk:.2f} indices/s  (includes unique-word skips)")
-print(f"AGG_RPC_RATE:  {agg_rpc:.2f} phrases/s   (actually checked on-chain)")
-if legacy_rates and not walk_rates:
-    print(f"AGG_RATE (legacy log): {sum(legacy_rates.values()):.2f}/s")
-for k in sorted(set(walk_rates) | set(rpc_rates) | set(legacy_rates)):
-    w = walk_rates.get(k) or legacy_rates.get(k) or 0.0
-    r = rpc_rates.get(k, 0.0)
-    print(f"  {k}: walk={w:.2f}/s  rpc={r:.2f}/s")
+univ_rpc = sum(rpc_rates[k] for k in rpc_rates if k.startswith("univ_"))
+rand_rpc = sum(rpc_rates[k] for k in rpc_rates if k.startswith("rand_"))
+print(f"AGG_WALK_RATE: {agg_walk:.2f} indices/s")
+print(f"AGG_RPC_RATE:  {agg_rpc:.2f} phrases/s  (univ_8={univ_rpc:.2f}/s  rand_8={rand_rpc:.2f}/s)")
 
 print("")
-print("=== LIVE WORKERS (index + phrase currently at progress tip) ===")
+print("=== LIVE WORKERS (16 unique-words workers) ===")
 
 statuses = []
-for shard in SHARDS:
-    for i in range(64):
+for shard in ALL_SHARDS:
+    for i in range(16):
         st = f"shard_{shard}_w{i}.status.json"
         pt = f"shard_{shard}_w{i}.txt"
         if os.path.exists(st):
@@ -126,9 +124,6 @@ for shard in SHARDS:
                 }
             )
 
-# Sort for stable display
-statuses.sort(key=lambda d: (d.get("shard") or "", d.get("worker_id") or 0))
-
 total_rpc = 0
 total_walk = 0
 total_skip = 0
@@ -158,21 +153,6 @@ for d in statuses:
 if total_walk or total_rpc:
     print("")
     print(
-        f"SESSION_TOTALS (since last worker start): "
-        f"walked={total_walk:,}  rpc_checked={total_rpc:,}  skipped_unique={total_skip:,}"
+        f"SESSION_TOTALS: walked={total_walk:,}  rpc_checked={total_rpc:,}  skipped_unique={total_skip:,}"
     )
-
-print("")
-print("=== PROGRESS FILES ===")
-for shard in SHARDS:
-    vals = []
-    for i in range(64):
-        p = f"shard_{shard}_w{i}.txt"
-        if os.path.exists(p):
-            try:
-                vals.append(int(open(p, encoding="utf-8").read().strip()))
-            except Exception:
-                pass
-    if vals:
-        print(f"PROGRESS {shard}: n={len(vals)} min={min(vals):,} max={max(vals):,}")
 PY

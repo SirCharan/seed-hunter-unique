@@ -1,0 +1,14 @@
+# User-level:  /usr/sbin/logrotate -s /home/ubuntu/seed-hunter-unique/.logrotate.status /home/ubuntu/seed-hunter-unique/seed-hunter.logrotate
+# copytruncate: workers keep the original fd (nohup >> shard_*.log)
+/home/ubuntu/seed-hunter-unique/shard_*.log
+/home/ubuntu/seed-hunter-unique/ensure_alive.log {
+  daily
+  maxsize 50M
+  rotate 7
+  compress
+  delaycompress
+  missingok
+  notifempty
+  copytruncate
+  dateext
+}
