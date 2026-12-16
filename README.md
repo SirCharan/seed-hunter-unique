@@ -9,9 +9,9 @@
 - **Crypto hot path:** OpenSSL C `hashlib.pbkdf2_hmac` + `hmac.digest` + `coincurve` (`libsecp256k1`) + `Crypto.Hash.keccak` (`~1.19 ms/addr`, ~11× faster than pure-Python `eth_account`).
 - **Pipelined batches:** Batch `N+1` derivation overlaps asynchronously with Batch `N` JSON-RPC (`batch=250` addresses = 500 RPC calls per request on fast `blxrbdn` + `publicnode` endpoints).
 - **Worker modes (`HUNT_MODE`):**
-  - **`hybrid` (Linux VM default, 16 workers):** `univ_0`–`univ_7` (8 equally spaced sequential `1/8` slices covering the entire `2^128` universe, starting past repeated-word prefixes) + `rand_0`–`rand_7` (8 uniformly random unique-word workers).
+  - **`sequential` (Linux Adaptive VM default, 16 workers):** `seq_0`–`seq_15` (16 equally spaced sequential `1/16` slices covering the entire `2^128` universe disjointly, starting past repeated-word prefixes).
   - **`random` (MacBook Air M2 default, `RAND_WORKERS=8`):** `rand_0`–`rand_7` drawing cryptographically random (`secrets.randbelow`) checksum-valid unique-word mnemonics. Never overlaps with the Linux VM.
-  - **`shards` (legacy 4-shard mode):** `low_fwd`, `low_rev`, `high_fwd`, `high_rev`.
+  - **`hybrid` / `shards`:** optional `8 seq + 8 rand` (`hybrid`) or legacy 4-shard mode (`low_fwd`, `low_rev`, `high_fwd`, `high_rev`).
 - **Auto-push to GitHub (`SirCharan/seed-hunter-unique`):**
   - Any **capital hit** (`balance > 0`) or **activity hit** (`nonce > 0`) is written locally under `flock` and automatically committed + pushed in the background by `git_push_capital.py` without blocking workers.
 
@@ -47,9 +47,9 @@ Run all commands from inside the repo directory (`cd ~/seed-hunter-unique`):
 | **Start missing workers only** | `./start_mac_primary.sh` | `./start_linux_primary.sh` |
 | **Force restart all workers** | `FORCE_RESTART=1 ./start_mac_primary.sh` | `FORCE_RESTART=1 ./start_linux_primary.sh` |
 | **Stop all workers** | `./kill_shards.sh` | `./kill_shards.sh` |
-| **Change Mac worker count** | `RAND_WORKERS=16 FORCE_RESTART=1 ./start_mac_primary.sh` | `HUNT_MODE=hybrid FORCE_RESTART=1 ./start_linux_primary.sh` |
+| **Change worker count / mode** | `RAND_WORKERS=8 FORCE_RESTART=1 ./start_mac_primary.sh` | `HUNT_MODE=sequential FORCE_RESTART=1 ./start_linux_primary.sh` |
 | **Run watchdog manually** | `./ensure_alive.sh && tail -n 10 ensure_alive.log` | `./ensure_alive.sh && tail -n 10 ensure_alive.log` |
-| **Watch live worker output** | `tail -f shard_rand_0_w0.log` | `tail -f shard_univ_0_w0.log` |
+| **Watch live worker output** | `tail -f shard_rand_0_w0.log` | `tail -f shard_seq_0_w0.log` |
 | **View found hits** | `cat capital_seeds.jsonl activity_seeds.jsonl` | `cat capital_seeds.jsonl activity_seeds.jsonl` |
 | **Watchdog / LaunchAgent status** | `launchctl list \| grep seedhunter` | `crontab -l` |
 

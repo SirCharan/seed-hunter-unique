@@ -113,6 +113,7 @@ class Config:
 SHARD_CHOICES = (
     ["low_fwd", "low_rev", "high_fwd", "high_rev"]
     + [f"univ_{i}" for i in range(8)]
+    + [f"seq_{i}" for i in range(16)]
     + [f"rand_{i}" for i in range(16)]
 )
 
@@ -130,6 +131,9 @@ def shard_specs(space: int) -> Dict[str, ShardSpec]:
         hi = ((i + 1) * space) // 8
         specs[f"univ_{i}"] = ShardSpec(f"univ_{i}", lo, hi, +1, None, mode="seq")
     for i in range(16):
+        lo = (i * space) // 16
+        hi = ((i + 1) * space) // 16
+        specs[f"seq_{i}"] = ShardSpec(f"seq_{i}", lo, hi, +1, None, mode="seq")
         specs[f"rand_{i}"] = ShardSpec(f"rand_{i}", 0, space, +1, None, mode="rand")
     return specs
 

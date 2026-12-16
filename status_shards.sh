@@ -7,8 +7,11 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   WPS=1
   EXPECT="${RAND_WORKERS:-8}"
 else
-  HUNT_MODE="${HUNT_MODE:-hybrid}"
-  if [[ "$HUNT_MODE" == "hybrid" ]]; then
+  HUNT_MODE="${HUNT_MODE:-sequential}"
+  if [[ "$HUNT_MODE" == "sequential" ]]; then
+    WPS=1
+    EXPECT="${SEQ_WORKERS:-16}"
+  elif [[ "$HUNT_MODE" == "hybrid" ]]; then
     WPS=1
     EXPECT=16
   else
@@ -59,8 +62,10 @@ from collections import defaultdict
 
 from seed_hunter_async import entropy_index_to_phrase
 
-hunt_mode = os.environ.get("HUNT_MODE", "hybrid")
-if hunt_mode == "random":
+hunt_mode = os.environ.get("HUNT_MODE", "sequential")
+if hunt_mode == "sequential":
+    ALL_SHARDS = [f"seq_{i}" for i in range(16)]
+elif hunt_mode == "random":
     ALL_SHARDS = [f"rand_{i}" for i in range(16)]
 elif hunt_mode == "hybrid":
     ALL_SHARDS = [f"univ_{i}" for i in range(8)] + [f"rand_{i}" for i in range(16)]
@@ -91,10 +96,10 @@ for name in sorted(os.listdir(".")):
 
 agg_walk = sum(walk_rates.values())
 agg_rpc = sum(rpc_rates.values())
-univ_rpc = sum(rpc_rates[k] for k in rpc_rates if k.startswith("univ_"))
+seq_rpc = sum(rpc_rates[k] for k in rpc_rates if k.startswith(("seq_", "univ_")))
 rand_rpc = sum(rpc_rates[k] for k in rpc_rates if k.startswith("rand_"))
 print(f"AGG_WALK_RATE: {agg_walk:.2f} indices/s")
-print(f"AGG_RPC_RATE:  {agg_rpc:.2f} phrases/s  (univ_8={univ_rpc:.2f}/s  rand_8={rand_rpc:.2f}/s)")
+print(f"AGG_RPC_RATE:  {agg_rpc:.2f} phrases/s  (seq={seq_rpc:.2f}/s  rand={rand_rpc:.2f}/s)")
 
 print("")
 print("=== LIVE WORKERS (16 unique-words workers) ===")

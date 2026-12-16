@@ -71,8 +71,15 @@ if [[ "${FORCE_RESTART:-0}" == "1" ]]; then
   sleep 1
 fi
 
-HUNT_MODE="${HUNT_MODE:-hybrid}"
-if [[ "$HUNT_MODE" == "hybrid" ]]; then
+HUNT_MODE="${HUNT_MODE:-sequential}"
+if [[ "$HUNT_MODE" == "sequential" ]]; then
+  SW="${SEQ_WORKERS:-16}"
+  SHARDS=()
+  for i in $(seq 0 $((SW - 1))); do
+    SHARDS+=("seq_${i}")
+  done
+  WORKERS_PER_SHARD=1
+elif [[ "$HUNT_MODE" == "hybrid" ]]; then
   SHARDS=(univ_0 univ_1 univ_2 univ_3 univ_4 univ_5 univ_6 univ_7 rand_0 rand_1 rand_2 rand_3 rand_4 rand_5 rand_6 rand_7)
   WORKERS_PER_SHARD=1
 elif [[ "$HUNT_MODE" == "random" ]]; then

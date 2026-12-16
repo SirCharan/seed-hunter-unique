@@ -34,12 +34,21 @@ STALE_SEC="${STALE_LOG_SEC:-900}"
 if [[ "$IS_MAC" -eq 1 ]]; then
   HUNT_MODE="${HUNT_MODE:-random}"
   RAND_WORKERS="${RAND_WORKERS:-8}"
+  SEQ_WORKERS="${SEQ_WORKERS:-16}"
 else
-  HUNT_MODE="${HUNT_MODE:-hybrid}"
+  HUNT_MODE="${HUNT_MODE:-sequential}"
   RAND_WORKERS="${RAND_WORKERS:-8}"
+  SEQ_WORKERS="${SEQ_WORKERS:-16}"
 fi
 
-if [[ "$HUNT_MODE" == "hybrid" ]]; then
+if [[ "$HUNT_MODE" == "sequential" ]]; then
+  WORKERS=1
+  EXPECT="${EXPECT_SHARD_PROCS:-$SEQ_WORKERS}"
+  SHARDS=()
+  for i in $(seq 0 $((SEQ_WORKERS - 1))); do
+    SHARDS+=("seq_${i}")
+  done
+elif [[ "$HUNT_MODE" == "hybrid" ]]; then
   WORKERS=1
   EXPECT="${EXPECT_SHARD_PROCS:-16}"
   SHARDS=(univ_0 univ_1 univ_2 univ_3 univ_4 univ_5 univ_6 univ_7 rand_0 rand_1 rand_2 rand_3 rand_4 rand_5 rand_6 rand_7)
